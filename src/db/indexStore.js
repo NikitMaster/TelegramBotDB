@@ -37,6 +37,15 @@ function put(collection, key, doc) {
   saveCollection(collection, m);
 }
 
+/** Установить message_id индексной карточки (#idx ...) для документа. */
+function setIdxMid(collection, key, idxMid) {
+  const m = loadCollection(collection);
+  if (m[key]) {
+    m[key].idxMid = idxMid;
+    saveCollection(collection, m);
+  }
+}
+
 function removeByMid(collection, mid) {
   const m = loadCollection(collection);
   for (const [k, v] of Object.entries(m)) {
@@ -57,4 +66,4 @@ function list() {
     .map((f) => f.replace(/\.json$/, ''));
 }
 
-module.exports = { loadCollection, saveCollection, put, removeByMid, list };
+module.exports = { loadCollection, saveCollection, put, setIdxMid, removeByMid, list };

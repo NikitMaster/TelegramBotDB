@@ -9,7 +9,7 @@ const { createApiServer } = require('./core/api');
 const { loadPlugins, PLUGIN_DIR } = require('./core/pluginLoader');
 
 const { start } = require('./commands/start');
-const { help, servers, collections } = require('./commands/system');
+const { help, servers, collections, showIndex, reindex } = require('./commands/system');
 const { setDoc, getDoc, findDoc, delDoc, errors } = require('./commands/crud');
 
 // error-watcher — встроенный хук (подключается как плагин)
@@ -48,6 +48,8 @@ registerCommand('set', setDoc, { admin: true });
 registerCommand('get', getDoc);
 registerCommand('find', findDoc);
 registerCommand('del', delDoc, { admin: true });
+registerCommand('index', showIndex);
+registerCommand('reindex', reindex, { admin: true });
 registerCommand('errors', errors);
 
 // Меню команд в Telegram
@@ -57,6 +59,7 @@ bot.telegram.setMyCommands([
   { command: 'set', description: 'Записать документ' },
   { command: 'get', description: 'Прочитать документ' },
   { command: 'find', description: 'Поиск по коллекции' },
+  { command: 'index', description: 'Карточки индекса #idx' },
   { command: 'del', description: 'Удалить документ' },
   { command: 'collections', description: 'Список коллекций' },
   { command: 'errors', description: 'Последние ошибки программ' },

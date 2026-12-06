@@ -13,20 +13,22 @@
  */
 const OPEN = '```json';
 const CLOSE = '```';
+const { docHeader } = require('./indexFormat');
 
 function serialize(collection, key, data) {
+  // Двойной заголовок: #doc-якорь (для поиска по каналу) + [коллекция] ключ (для парсера).
+  const anchor = docHeader(collection, key);
   const header = `[${collection}]${key ? ` ${key}` : ''}`;
-  return `${header}\n${OPEN}\n${JSON.stringify(data)}\n${CLOSE}`;
+  return `${anchor}\n${header}\n${OPEN}\n${JSON.stringify(data)}\n${CLOSE}`;
 }
 
 function parse(text) {
   if (!text) return null;
-  const m = text.match(/^(.+)\n?```json\s*([\s\S]*?)\s*```/);
+  const m = text.match(/^([\s\S]*?)```json\s*([\s\S]*?)\s*```/);
   if (!m) return null;
-  const header = m[1].trim();
-  const hm = header.match(/^\[(.+?)\]\s*(.*)$/);
+  const hm = m[1].match(/\[(.+?)\]\s*(.*)/);
   const collection = hm ? hm[1] : 'unknown';
-  const key = hm ? (hm[2] || '').trim() : '';
+  const key = hm ? (hm[2] || '').split('\n')[0].trim() : '';
   let data = null;
   try {
     data = JSON.parse(m[2]);

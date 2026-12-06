@@ -28,18 +28,33 @@ async function getDoc(ctx, { db }) {
   );
 }
 
-/** /find <collection> <query> */
+/** Ссылка на поиск по каналу в веб-клиенте Telegram (для публичных каналов @name). */
+function channelSearchUrl(channel, query) {
+  const name = String(channel).startsWith('@') ? channel.slice(1) : null;
+  return name ? `https://t.me/s/${name}?q=${encodeURIComponent(query)}` : null;
+}
+
+/** /find <collection> <query> — поиск по индексу + подсказки для поиска в Telegram */
 async function findDoc(ctx, { db }) {
   const text = (ctx.message.text || '').replace(/^\/find\s+/, '');
   const m = text.match(/^(\S+)\s+([\s\S]+)$/);
   if (!m) return ctx.reply('Формат: /find <коллекция> <поисковый текст>');
-  const docs = await db.find(m[1], m[2]);
-  if (!docs.length) return ctx.reply('Ничего не найдено.');
-  const out = docs
-    .slice(0, 10)
-    .map((d) => `• ${d.key} (msg #${d.mid}): ${JSON.stringify(d.data).slice(0, 200)}`)
-    .join('\n');
-  await ctx.reply(`🔎 Найдено: ${docs.length}\n${out}`);
+  const [, collection, query] = m;
+  const docs = await db.find(collection, query);
+  const threadId = db.topicId(collection);
+  const lines = [`🔎 Найдено: ${docs.length}`];
+  for (const d of docs.slice(0, 10)) {
+    const link = db.link(d.mid, threadId);
+    lines.push(`• ${d.key}${link ? ` → ${link}` : ` (msg #${d.mid})`}\n  ${JSON.stringify(d.data).slice(0, 200)}`);
+  }
+  // как искать это прямо в Telegram
+  const tgQuery = `#idx ${collection} ${query.split(/\s+/)[0]}`;
+  lines.push('', '🔍 Поиск в Telegram:');
+  lines.push(`• В поиске канала/топика введите: ${tgQuery}`);
+  const url = channelSearchUrl(db.channel, tgQuery);
+  if (url) lines.push(`• Быстрая ссылка: ${url}`);
+  lines.push('• Карточка #idx укажет msg=<id> — ответьте на неё или откройте ссылку выше.');
+  await ctx.reply(lines.join('\n'));
 }
 
 /** /del <collection> <key> */

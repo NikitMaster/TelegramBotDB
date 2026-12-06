@@ -3,6 +3,15 @@
 const hooks = require('../core/hooks');
 const indexStore = require('./indexStore');
 const { serialize, parse } = require('./format');
+const { serializeIndex } = require('./indexFormat');
+
+/** Ссылка на сообщение канала (для перехода прямо в Telegram). */
+function msgLink(channel, mid, threadId) {
+  const id = String(channel).replace(/^-100/, '');
+  if (!/^\d+$/.test(id)) return null; // @username — ссылку не построить
+  const base = `https://t.me/c/${id}/${mid}`;
+  return threadId ? `https://t.me/c/${id}/${threadId}/${mid}` : base;
+}
 
 /**
  * ChannelDatabase — Telegram-канал как полноценная БД.
@@ -86,7 +95,35 @@ class ChannelDatabase {
     const doc = { mid: res.message_id, key: key || String(res.message_id), data, date: res.date };
     indexStore.put(collection, doc.key, doc);
     hooks.emit('db:write', { collection, docId: doc.key, msgId: doc.mid, data });
+    // Индексная карточка #idx — чтобы документ искался в поиске Telegram по каналу.
+    if (process.env.INDEX_MESSAGES === 'on') {
+      try {
+        await this.writeIndexCard(collection, topic.topicId, doc);
+      } catch (e) {
+        hooks.emit('bot:error', { error: e, where: 'db.insert.indexCard', collection, key });
+      }
+    }
     return doc;
+  }
+
+  /** Опубликовать/обновить индексную карточку документа в топике коллекции. */
+  async writeIndexCard(collection, threadId, doc) {
+    const text = serializeIndex(collection, doc);
+    if (doc.idxMid) {
+      try {
+        await this.api().editMessageText(this.channel, doc.idxMid, text);
+        return doc.idxMid;
+      } catch (_) {
+        /* карточку удалили — создадим новую */
+      }
+    }
+    const res = await this.api().sendMessage(this.channel, text, {
+      message_thread_id: threadId || undefined,
+      disable_notification: true,
+    });
+    indexStore.setIdxMid(collection, doc.key, res.message_id);
+    hooks.emit('db:index', { collection, docId: doc.key, idxMid: res.message_id });
+    return res.message_id;
   }
 
   /** Найти один документ по ключу или "#messageId". */
@@ -126,6 +163,15 @@ class ChannelDatabase {
     const updated = { ...doc, data: next, updatedAt: new Date().toISOString() };
     indexStore.put(collection, doc.key, updated);
     hooks.emit('db:update', { collection, docId: doc.key, msgId: doc.mid, prev, next });
+    // карточка #idx обновляется вместе с документом, чтобы поиск не устаревал
+    if (process.env.INDEX_MESSAGES === 'on') {
+      const topic = this.topics.get(collection);
+      try {
+        await this.writeIndexCard(collection, topic ? topic.topicId : 0, updated);
+      } catch (e) {
+        hooks.emit('bot:error', { error: e, where: 'db.update.indexCard', collection, key });
+      }
+    }
     return updated;
   }
 
@@ -138,6 +184,12 @@ class ChannelDatabase {
     } catch (e) {
       hooks.emit('bot:error', { error: e, where: 'db.remove', collection, key });
     }
+    // удалить и индексную карточку, чтобы в поиске канала не оставалось мусора
+    if (doc.idxMid) {
+      try {
+        await this.api().deleteMessage(this.channel, doc.idxMid);
+      } catch (_) {}
+    }
     indexStore.removeByMid(collection, doc.mid);
     hooks.emit('db:delete', { collection, docId: doc.key, msgId: doc.mid });
     return true;
@@ -146,6 +198,15 @@ class ChannelDatabase {
   /** Список известных коллекций. */
   collections() {
     return indexStore.list();
+  }
+
+  topicId(collection) {
+    const t = this.topics.get(collection);
+    return t ? t.topicId : 0;
+  }
+
+  link(mid, threadId) {
+    return msgLink(this.channel, mid, threadId);
   }
 }
 

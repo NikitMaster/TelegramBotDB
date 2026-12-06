@@ -88,7 +88,11 @@ function createApiServer({ db, token }) {
           const coll = url.searchParams.get('collection') || 'errors';
           const q = url.searchParams.get('q') || '';
           const docs = q ? await db.find(coll, q) : await db.readAll(coll);
-          return json(res, 200, { ok: true, collection: coll, count: docs.length, docs });
+          const threadId = db.topicId(coll);
+          const withLinks = docs.map((d) => ({ ...d, tgLink: db.link(d.mid, threadId) }));
+          // строка для поиска прямо в Telegram-клиенте
+          const tgSearch = `#idx ${coll} ${q.split(/\s+/)[0]}`;
+          return json(res, 200, { ok: true, collection: coll, count: docs.length, docs: withLinks, tgSearch });
         }
         return json(res, 404, { ok: false, error: 'not found' });
       }
