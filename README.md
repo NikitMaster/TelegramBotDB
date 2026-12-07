@@ -102,3 +102,10 @@ module.exports = { name: 'my-plugin', setup({ bot, db, hooks, env, registerComma
 }};
 ```
 Все плагины подгружаются автоматически при старте; ошибка плагина не роняет ядро.
+
+
+## Документация API
+Подробная инструкция по HTTP API (эндпоинты, примеры curl/Node/Python, лимиты): [`docs/API.txt`](docs/API.txt).
+
+## Плагин rate-limit-queue
+`plugins/rate-limit-queue.js` логирует все запросы к Telegram, при лимите (429) сохраняет запрос в `data/rate-limit/queue.json`, ждёт и повторяет его, затем уведомляет админов. Команды: `/requests`, `/queue`.
