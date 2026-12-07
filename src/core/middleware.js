@@ -15,7 +15,11 @@ function withMiddleware(handler, middlewares = []) {
 
 /** Защита: только администраторы (если список задан). */
 async function adminOnly(ctx) {
-  if (!env.admins.length) return true;
+  // Безопасно по умолчанию: если ADMIN_IDS не задан — админ-команды закрыты для всех.
+  if (!env.admins.length) {
+    await ctx.reply('⛔ ADMIN_IDS не настроен в .env — админ-команды отключены.');
+    return false;
+  }
   const id = ctx.from && ctx.from.id;
   if (!env.admins.includes(id)) {
     await ctx.reply('⛔ Недостаточно прав.');

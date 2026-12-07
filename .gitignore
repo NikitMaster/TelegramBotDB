@@ -1,2 +1,6 @@
 node_modules/
 .env
+# runtime-данные (индекс, servers.json) — не коммитим, иначе затираем состояние сервера
+data/
+*.tmp
+*.bak

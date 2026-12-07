@@ -1,8 +1,9 @@
 'use strict';
+const { payload, words } = require('../core/args');
 
 /** /set <collection> <key> <json|text> — создать или обновить документ */
 async function setDoc(ctx, { db }) {
-  const text = (ctx.message.text || '').replace(/^\/set\s+/, '');
+  const text = payload(ctx);
   const m = text.match(/^(\S+)\s+(\S+)\s+([\s\S]+)$/);
   if (!m) return ctx.reply('Формат: /set <коллекция> <ключ> <json или текст>');
   const [, collection, key, raw] = m;
@@ -19,12 +20,12 @@ async function setDoc(ctx, { db }) {
 
 /** /get <collection> <key> */
 async function getDoc(ctx, { db }) {
-  const [, collection, key] = (ctx.message.text || '').split(/\s+/);
+  const [collection, key] = words(ctx);
   if (!collection || !key) return ctx.reply('Формат: /get <коллекция> <ключ>');
   const doc = await db.findOne(collection, key);
   if (!doc) return ctx.reply('❌ Не найдено.');
   await ctx.reply(
-    `📄 ${collection}/${doc.key} (msg #${doc.mid})\n\`\`\`json\n${JSON.stringify(doc.data, null, 2)}\n\`\`\``
+    `📄 ${collection}/${doc.key} (msg #${doc.mid})\n\`\`\`json\n${JSON.stringify(doc.data, null, 2).slice(0, 3500)}\n\`\`\``
   );
 }
 
@@ -36,7 +37,7 @@ function channelSearchUrl(channel, query) {
 
 /** /find <collection> <query> — поиск по индексу + подсказки для поиска в Telegram */
 async function findDoc(ctx, { db }) {
-  const text = (ctx.message.text || '').replace(/^\/find\s+/, '');
+  const text = payload(ctx);
   const m = text.match(/^(\S+)\s+([\s\S]+)$/);
   if (!m) return ctx.reply('Формат: /find <коллекция> <поисковый текст>');
   const [, collection, query] = m;
@@ -59,7 +60,7 @@ async function findDoc(ctx, { db }) {
 
 /** /del <collection> <key> */
 async function delDoc(ctx, { db }) {
-  const [, collection, key] = (ctx.message.text || '').split(/\s+/);
+  const [collection, key] = words(ctx);
   if (!collection || !key) return ctx.reply('Формат: /del <коллекция> <ключ>');
   const ok = await db.remove(collection, key);
   await ctx.reply(ok ? '🗑 Удалено.' : '❌ Не найдено.');

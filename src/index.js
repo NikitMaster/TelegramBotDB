@@ -79,25 +79,45 @@ hooks.on('db:write', ({ collection, docId }) =>
 );
 
 // ---- HTTP API для других программ + опциональный webhook ----
-const apiServer = createApiServer({ db, token: process.env.API_TOKEN || '' });
+let webhookHandler = null; // заполняется в webhook-режиме
+const apiServer = createApiServer({
+  db,
+  token: process.env.API_TOKEN || '',
+  intercept: (req, res) => {
+    if (!webhookHandler) return false;
+    if (req.method !== 'POST' || (req.url || '').split('?')[0] !== env.webhookPath) return false;
+    webhookHandler(req, res);
+    return true;
+  },
+});
+
+if (!process.env.API_TOKEN) {
+  console.warn('[api] API_TOKEN не задан — HTTP API открыт без авторизации! Задайте API_TOKEN в .env');
+}
 
 async function main() {
   await db.init();
 
   if (env.webhookDomain) {
-    const secret = process.env.WEBHOOK_SECRET || 'changeme';
     // Webhook-режим: тот же HTTP-сервер принимает и обновления Telegram.
-    bot.createWebhook({
+    // (У Telegraf createWebhook сам сервер не поднимает и принимает secret_token, а не secretToken.)
+    const secret = process.env.WEBHOOK_SECRET || require('crypto').randomBytes(16).toString('hex');
+    webhookHandler = await bot.createWebhook({
       domain: env.webhookDomain,
       path: env.webhookPath,
-      port: env.port,
-      secretToken: secret,
+      secret_token: secret,
     });
-    console.log(`webhook: ${env.webhookDomain}${env.webhookPath}`);
+    apiServer.listen(env.port, () =>
+      console.log(`webhook: https://${env.webhookDomain.replace(/^https?:\/\//, '')}${env.webhookPath} | HTTP API: порт ${env.port}`)
+    );
   } else {
     // Long polling + отдельный HTTP API-сервер.
     await bot.telegram.deleteWebhook({ drop_pending_updates: false }).catch(() => {});
-    bot.launch({ dropPendingUpdates: true });
+    bot.launch({ dropPendingUpdates: true }).catch((e) => {
+      // например 409 Conflict, если бот уже запущен в другом месте
+      console.error('Fatal: polling остановлен:', e.message);
+      process.exit(1);
+    });
     apiServer.listen(env.port, () =>
       console.log(`HTTP API: http://localhost:${env.port} (коллекции: /api/collections)`)
     );
@@ -113,11 +133,13 @@ main().catch((e) => {
 });
 
 // Graceful shutdown
-process.once('SIGINT', () => {
-  bot.stop('SIGINT');
+function shutdown(signal) {
+  try {
+    bot.stop(signal);
+  } catch (_) {
+    /* бот мог ещё не запуститься */
+  }
   apiServer.close();
-});
-process.once('SIGTERM', () => {
-  bot.stop('SIGTERM');
-  apiServer.close();
-});
+}
+process.once('SIGINT', () => shutdown('SIGINT'));
+process.once('SIGTERM', () => shutdown('SIGTERM'));

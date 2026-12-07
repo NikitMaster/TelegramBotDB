@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { INDEX_DIR: CONF_INDEX_DIR, ensureDir, readJsonSafe, writeJsonAtomic } = require('../core/paths');
 
 /**
  * Локальный индекс (кэш) для коллекций канала-БД.
@@ -10,25 +11,24 @@ const path = require('path');
  *
  * data/index/<collection>.json  ->  { key: { mid, key, data, date } }
  */
-const INDEX_DIR = process.env.INDEX_DIR || path.join(__dirname, '..', '..', 'data', 'index');
+let INDEX_DIR = null;
+function dir() {
+  if (!INDEX_DIR) INDEX_DIR = ensureDir(CONF_INDEX_DIR);
+  return INDEX_DIR;
+}
 
 function fileFor(collection) {
-  if (!fs.existsSync(INDEX_DIR)) fs.mkdirSync(INDEX_DIR, { recursive: true });
-  return path.join(INDEX_DIR, `${collection.replace(/[^a-z0-9_\-]/gi, '_')}.json`);
+  // Юникод-буквы (кириллица и т.д.) сохраняем, иначе разные названия сливаются в один файл "___.json".
+  const safe = String(collection).replace(/[^\p{L}\p{N}_-]/gu, '_').slice(0, 100) || '_';
+  return path.join(dir(), `${safe}.json`);
 }
 
 function loadCollection(collection) {
-  try {
-    return JSON.parse(fs.readFileSync(fileFor(collection), 'utf8'));
-  } catch (_) {
-    return {};
-  }
+  return readJsonSafe(fileFor(collection), {});
 }
 
 function saveCollection(collection, map) {
-  const f = fileFor(collection);
-  fs.writeFileSync(f + '.tmp', JSON.stringify(map, null, 2));
-  fs.renameSync(f + '.tmp', f);
+  writeJsonAtomic(fileFor(collection), map);
 }
 
 function put(collection, key, doc) {
@@ -59,9 +59,8 @@ function removeByMid(collection, mid) {
 }
 
 function list() {
-  if (!fs.existsSync(INDEX_DIR)) return [];
   return fs
-    .readdirSync(INDEX_DIR)
+    .readdirSync(dir())
     .filter((f) => f.endsWith('.json'))
     .map((f) => f.replace(/\.json$/, ''));
 }

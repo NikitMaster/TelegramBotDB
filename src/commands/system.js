@@ -1,5 +1,6 @@
 'use strict';
 const registry = require('../db/serversRegistry');
+const { payload, words, escapeHtml } = require('../core/args');
 
 /** /help — справка */
 async function help(ctx) {
@@ -30,7 +31,7 @@ async function servers(ctx) {
   if (!list.length) return ctx.reply('Пока нет ни одного сервера. Напишите /start.');
   await ctx.reply(
     list
-      .map((s, i) => `${i + 1}. ${s.name}\n   id: <code>${s.serverId}</code> topic: ${s.topicId}`)
+      .map((s, i) => `${i + 1}. ${escapeHtml(s.name)}\n   id: <code>${s.serverId}</code> topic: ${s.topicId}`)
       .join('\n\n'),
     { parse_mode: 'HTML' }
   );
@@ -44,7 +45,7 @@ async function collections(ctx, { db }) {
 
 /** /index <collection> — показать карточки #idx (что именно найдется поиском Telegram) */
 async function showIndex(ctx, { db }) {
-  const [, collection] = (ctx.message.text || '').split(/\s+/);
+  const [collection] = words(ctx);
   if (!collection) return ctx.reply('Формат: /index <коллекция>');
   const docs = await db.readAll(collection);
   if (!docs.length) return ctx.reply(`Коллекция «${collection}» пуста или не найдена.`);
@@ -60,7 +61,7 @@ async function showIndex(ctx, { db }) {
  * попытаться восстановить индексы из сообщений канала (обычно недоступно Bot API).
  */
 async function reindex(ctx, { db }) {
-  const text = (ctx.message.text || '').replace(/^\/reindex\s+/, '');
+  const text = payload(ctx);
   const scan = text.includes('--scan');
   const target = text.replace('--scan', '').trim();
   if (!target) return ctx.reply('Формат: /reindex all | /reindex <коллекция> [--scan]');

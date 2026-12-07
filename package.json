@@ -4,7 +4,7 @@
   "description": "Telegram-бот: собственный канал как база данных (топики = коллекции, сообщения = документы) + HTTP API для других программ",
   "main": "src/index.js",
   "scripts": {
-    "start": "node src/index.js",
+    "start": "node --no-deprecation src/index.js",
     "dev": "node --watch src/index.js"
   },
   "engines": { "node": ">=18" },

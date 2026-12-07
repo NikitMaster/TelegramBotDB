@@ -1,5 +1,5 @@
 'use strict';
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 
 /** Единая точка чтения конфигурации из окружения. */
 const env = {

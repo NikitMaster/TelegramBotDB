@@ -1,38 +1,40 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { DATA_DIR, ensureDir, readJsonSafe, writeJsonAtomic } = require('../core/paths');
 
 /**
  * Локальный реестр серверов — servers.json.
  * Хранит: serverId (chat id сервера/группы или id пользователя),
  * название сервера, канал-БД, topicId коллекции "servers".
  */
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', '..', 'data');
-const FILE = path.join(DATA_DIR, 'servers.json');
+let dir = null;
+let FILE = path.join(DATA_DIR, 'servers.json');
+
+const fresh = () => ({ servers: [], meta: { createdAt: new Date().toISOString() } });
 
 function ensure() {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(FILE)) {
-    fs.writeFileSync(FILE, JSON.stringify({ servers: [], meta: { createdAt: new Date().toISOString() } }, null, 2));
+  if (!dir) {
+    dir = ensureDir(DATA_DIR);
+    FILE = path.join(dir, 'servers.json');
   }
+  if (!fs.existsSync(FILE)) writeJsonAtomic(FILE, fresh());
 }
 
 function load() {
   ensure();
-  try {
-    return JSON.parse(fs.readFileSync(FILE, 'utf8'));
-  } catch (e) {
-    console.error('[servers.json] повреждён, пересоздаю:', e.message);
-    ensure();
-    return JSON.parse(fs.readFileSync(FILE, 'utf8'));
+  const db = readJsonSafe(FILE, null);
+  if (!db || !Array.isArray(db.servers)) {
+    const f = fresh();
+    writeJsonAtomic(FILE, f);
+    return f;
   }
+  return db;
 }
 
 function save(db) {
   ensure();
-  const tmp = FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
-  fs.renameSync(tmp, FILE); // атомарная запись
+  writeJsonAtomic(FILE, db);
 }
 
 function all() {
@@ -45,7 +47,7 @@ function findByServerId(serverId) {
 
 function findByName(name) {
   const n = String(name).toLowerCase();
-  return load().servers.find((s) => s.name.toLowerCase() === n) || null;
+  return load().servers.find((s) => String(s.name).toLowerCase() === n) || null;
 }
 
 function upsert(server) {
@@ -56,7 +58,7 @@ function upsert(server) {
   db.meta = db.meta || {};
   db.meta.updatedAt = new Date().toISOString();
   save(db);
-  return server;
+  return i >= 0 ? db.servers[i] : server;
 }
 
-module.exports = { FILE, load, save, all, findByServerId, findByName, upsert };
+module.exports = { get FILE() { return FILE; }, load, save, all, findByServerId, findByName, upsert };

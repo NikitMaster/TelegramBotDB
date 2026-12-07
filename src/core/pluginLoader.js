@@ -8,7 +8,7 @@ const path = require('path');
  *   module.exports = { name, setup(ctx) }
  * ctx = { bot, db, hooks, env, registerCommand(name, handler) }
  */
-const PLUGIN_DIR = process.env.PLUGINS_DIR || path.join(__dirname, '..', '..', 'plugins');
+const { PLUGINS_DIR: PLUGIN_DIR } = require('./paths');
 const registry = [];
 
 function loadPlugins(ctx) {

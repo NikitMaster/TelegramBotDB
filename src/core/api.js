@@ -12,17 +12,24 @@ const http = require('http');
  * GET  /api/collections
  * GET  /health
  */
-function createApiServer({ db, token }) {
+const crypto = require('crypto');
+function safeEqual(a, b) {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+function createApiServer({ db, token, intercept }) {
   const json = (res, code, obj) => {
     res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(obj));
   };
 
   function auth(req) {
-    if (!token) return true; // локальный режим без токена
+    if (!token) return true; // локальный режим без токена (в index.js выводится предупреждение)
     const h = req.headers.authorization || '';
     const q = new URL(req.url, 'http://x').searchParams.get('token') || '';
-    return h === `Bearer ${token}` || q === token;
+    return safeEqual(h, `Bearer ${token}`) || safeEqual(q, token);
   }
 
   function readBody(req) {
@@ -30,12 +37,16 @@ function createApiServer({ db, token }) {
       let s = '';
       req.on('data', (c) => {
         s += c;
-        if (s.length > 1e6) reject(new Error('body too large'));
+        if (s.length > 1e6) {
+          reject(new Error('body too large'));
+          req.destroy();
+        }
       });
       req.on('end', () => {
         try {
           resolve(s ? JSON.parse(s) : {});
         } catch (e) {
+          e.status = 400;
           reject(e);
         }
       });
@@ -45,6 +56,8 @@ function createApiServer({ db, token }) {
 
   const server = http.createServer(async (req, res) => {
     try {
+      // webhook Telegram (если включён) обрабатывается тем же портом
+      if (intercept && intercept(req, res)) return;
       const url = new URL(req.url, 'http://localhost');
       if (url.pathname === '/health') return json(res, 200, { ok: true });
       if (!auth(req)) return json(res, 401, { ok: false, error: 'unauthorized' });
@@ -99,7 +112,7 @@ function createApiServer({ db, token }) {
 
       return json(res, 405, { ok: false, error: 'method not allowed' });
     } catch (e) {
-      return json(res, 500, { ok: false, error: e.message });
+      return json(res, e.status || 500, { ok: false, error: e.message });
     }
   });
 

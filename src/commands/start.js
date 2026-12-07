@@ -1,6 +1,7 @@
 'use strict';
 const registry = require('../db/serversRegistry');
 const hooks = require('../core/hooks');
+const { payload, escapeHtml } = require('../core/args');
 
 /**
  * /start — регистрация сервера.
@@ -11,10 +12,11 @@ const hooks = require('../core/hooks');
  */
 async function start(ctx, { db }) {
   const chat = ctx.chat;
-  const args = (ctx.message.text || '').split(/\s+/).slice(1).join(' ').trim();
+  const args = payload(ctx);
 
   const serverId = String(chat.id);
-  const name = args || chat.title || `user-${chat.from ? chat.from.id : serverId}`;
+  const who = ctx.from || {};
+  const name = (args || chat.title || who.username || who.first_name || `user-${who.id || serverId}`).slice(0, 100);
 
   let server = registry.findByServerId(serverId);
   const isNew = !server;
@@ -44,7 +46,7 @@ async function start(ctx, { db }) {
       `✅ Сервер зарегистрирован в базе-канале.`,
       ``,
       `🆔 Server ID: <code>${serverId}</code>`,
-      `📛 Название: <b>${name}</b>`,
+      `📛 Название: <b>${escapeHtml(name)}</b>`,
       `🗂 Топик коллекции: <code>${topic.topicId || 'flat-mode'}</code>`,
       ``,
       `Команды: /help`,

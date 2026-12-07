@@ -39,6 +39,7 @@ class ChannelDatabase {
     /** collection -> { name, topicId } */
     this.topics = new Map();
     this.flatMode = false; // канал без тем: все коллекции в один поток
+    this.pending = new Map(); // защита от дублей топиков при параллельных вызовах
   }
 
   api() {
@@ -50,8 +51,10 @@ class ChannelDatabase {
     for (const coll of indexStore.list()) {
       const m = indexStore.loadCollection(coll);
       const meta = m.__meta;
-      if (meta && meta.topicId != null) {
-        this.topics.set(coll, { name: coll, topicId: meta.topicId });
+      // topicId 0 = режим flat: не запоминаем, чтобы тема создалась, как только станет доступна
+      if (meta && meta.topicId) {
+        const name = meta.name || coll;
+        this.topics.set(name, { name, topicId: meta.topicId });
       }
     }
     hooks.emit('db:init', { channel: this.channel, collections: [...this.topics.keys()] });
@@ -61,14 +64,23 @@ class ChannelDatabase {
   /** Создать коллекцию (топик), если её ещё нет. */
   async ensureCollection(name) {
     if (this.topics.has(name)) return this.topics.get(name);
+    if (this.pending.has(name)) return this.pending.get(name);
+    const p = this._createCollection(name).finally(() => this.pending.delete(name));
+    this.pending.set(name, p);
+    return p;
+  }
+
+  async _createCollection(name) {
     let topic;
     try {
       const t = await this.api().createForumTopic(this.channel, name.slice(0, 128));
       topic = { name, topicId: t.message_thread_id };
     } catch (e) {
-      // Fallback: у канала не включены темы — работаем в одном потоке,
-      // имя коллекции остаётся в префиксе каждого документа.
-      console.warn(`[db] topics недоступны (${e.description || e.message}), режим: flat`);
+      const msg = e.description || e.message || '';
+      // В flat-режим уходим ТОЛЬКО если в чате реально нет тем. Остальное (нет прав,
+      // сеть, неверный id) — настоящая ошибка, её нельзя прятать.
+      if (!/not a forum|forum|only for supergroups/i.test(msg)) throw e;
+      console.warn(`[db] topics недоступны (${msg}), режим: flat`);
       this.flatMode = true;
       topic = { name, topicId: 0 };
     }
@@ -80,7 +92,7 @@ class ChannelDatabase {
 
   _saveMeta(collection, topicId) {
     const m = indexStore.loadCollection(collection);
-    m.__meta = { topicId, updatedAt: new Date().toISOString() };
+    m.__meta = { name: collection, topicId, updatedAt: new Date().toISOString() };
     indexStore.saveCollection(collection, m);
   }
 
@@ -113,7 +125,8 @@ class ChannelDatabase {
       try {
         await this.api().editMessageText(this.channel, doc.idxMid, text);
         return doc.idxMid;
-      } catch (_) {
+      } catch (e) {
+        if (/not modified/i.test(e.description || e.message || '')) return doc.idxMid;
         /* карточку удалили — создадим новую */
       }
     }
@@ -129,7 +142,7 @@ class ChannelDatabase {
   /** Найти один документ по ключу или "#messageId". */
   async findOne(collection, key) {
     const m = indexStore.loadCollection(collection);
-    if (m[key]) return m[key];
+    if (key !== '__meta' && m[key]) return m[key];
     return Object.values(m).find((d) => d.mid === Number(String(key).replace('#', ''))) || null;
   }
 
@@ -159,7 +172,11 @@ class ChannelDatabase {
     if (!doc) throw new Error(`Document not found: ${collection}/${key}`);
     const prev = doc.data;
     const next = typeof patch === 'object' && !Array.isArray(patch) ? { ...prev, ...patch } : patch;
-    await this.api().editMessageText(this.channel, doc.mid, serialize(collection, doc.key, next));
+    try {
+      await this.api().editMessageText(this.channel, doc.mid, serialize(collection, doc.key, next));
+    } catch (e) {
+      if (!/not modified/i.test(e.description || e.message || '')) throw e; // то же содержимое — не ошибка
+    }
     const updated = { ...doc, data: next, updatedAt: new Date().toISOString() };
     indexStore.put(collection, doc.key, updated);
     hooks.emit('db:update', { collection, docId: doc.key, msgId: doc.mid, prev, next });
