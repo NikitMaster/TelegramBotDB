@@ -28,12 +28,14 @@ async function adminOnly(ctx) {
   return true;
 }
 
-/** Логирование каждой команды в хуки. */
+/** Логирование каждой команды в хуки. Включает имя пользователя для отслеживания. */
 async function commandLogger(ctx) {
+  const { id, first_name, username } = ctx.from || {};
   hooks.emit('bot:command', {
     name: ctx.message && ctx.message.text ? ctx.message.text.split(' ')[0] : '?',
-    from: ctx.from && ctx.from.id,
-    chat: ctx.chat && ctx.chat.id,
+    userId: id,
+    userName: first_name || username || String(id),
+    chatId: ctx.chat && ctx.chat.id,
   });
   return true;
 }
