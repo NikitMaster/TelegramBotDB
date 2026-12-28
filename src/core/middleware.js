@@ -30,12 +30,19 @@ async function adminOnly(ctx) {
 
 /** Логирование каждой команды в хуки. Включает имя пользователя для отслеживания. */
 async function commandLogger(ctx) {
-  const { id, first_name, username } = ctx.from || {};
+  const u = ctx.from || {};
+  const chat = ctx.chat || {};
+  const text = (ctx.message && ctx.message.text) || '';
   hooks.emit('bot:command', {
-    name: ctx.message && ctx.message.text ? ctx.message.text.split(' ')[0] : '?',
-    userId: id,
-    userName: first_name || username || String(id),
-    chatId: ctx.chat && ctx.chat.id,
+    name: text ? text.split(' ')[0] : '?',
+    userId: u.id,
+    userName: [u.first_name, u.last_name].filter(Boolean).join(' ') || u.username || String(u.id || ''),
+    username: u.username || null,
+    chatId: chat.id,
+    chatType: chat.type || null,
+    chatTitle: chat.title || null,
+    text: text.slice(0, 500),
+    at: new Date().toISOString(),
   });
   return true;
 }

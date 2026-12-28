@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TelegramBotDB — панель</title>
+<style>
+  :root { --bg:#0f1115; --card:#171b22; --line:#252b36; --txt:#e6e9ef; --mut:#8a93a6; --acc:#4f8cff; --ok:#37c871; --err:#ff5d5d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--txt); }
+  header { padding:14px 18px; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:center; flex-wrap:wrap; background:#12151b; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:16px; margin:0; white-space:nowrap; }
+  header input[type=password] { flex:1 1 200px; min-width:140px; }
+  input, textarea, select, button { font:inherit; }
+  input, textarea, select { background:#0d1016; border:1px solid var(--line); color:var(--txt); border-radius:8px; padding:9px 11px; width:100%; }
+  button { background:var(--acc); color:#fff; border:0; border-radius:8px; padding:9px 14px; cursor:pointer; white-space:nowrap; }
+  button.sec { background:#242b37; }
+  button.danger { background:#3a1f23; color:#ff8c8c; }
+  button:disabled { opacity:.5; cursor:default; }
+  main { padding:16px; display:grid; grid-template-columns: 260px 1fr; gap:16px; align-items:start; }
+  @media (max-width: 820px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .card h2 { font-size:14px; margin:0 0 10px; color:var(--mut); font-weight:600; text-transform:uppercase; letter-spacing:.5px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .row > * { flex:0 0 auto; }
+  .row > .grow { flex:1 1 180px; min-width:0; }
+  .list { list-style:none; margin:0; padding:0; max-height:60vh; overflow:auto; }
+  .list li { padding:8px 10px; border-radius:8px; cursor:pointer; border:1px solid transparent; }
+  .list li:hover { background:#1c222c; }
+  .list li.active { background:#1e2a3d; border-color:#2f4a78; }
+  .doc-item { display:flex; justify-content:space-between; gap:8px; align-items:center; padding:8px 10px; border-bottom:1px solid var(--line); }
+  .doc-item:last-child { border-bottom:0; }
+  .doc-item .k { font-weight:600; }
+  .doc-item .m { color:var(--mut); font-size:12px; }
+  a { color:var(--acc); }
+  pre { background:#0d1016; border:1px solid var(--line); border-radius:8px; padding:10px; overflow:auto; max-height:45vh; margin:0; font-size:12.5px; }
+  textarea { min-height: 160px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px; }
+  .tabs { display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap; }
+  .tabs button { background:#202632; }
+  .tabs button.active { background:var(--acc); }
+  .toast { position:fixed; right:16px; bottom:16px; background:#1d2a1f; border:1px solid #2f5a37; color:#b5f2c4; padding:10px 14px; border-radius:10px; z-index:20; display:none; max-width:80vw; }
+  .toast.err { background:#2c1b1d; border-color:#6a2c31; color:#ffb3b3; }
+  .muted { color:var(--mut); font-size:12px; }
+  .badge { background:#1e2a3d; border:1px solid #2f4a78; color:#a9c7ff; border-radius:999px; padding:2px 8px; font-size:11px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🤖 TelegramBotDB</h1>
+  <input id="token" type="password" placeholder="API_TOKEN (Bearer)" autocomplete="off">
+  <button class="sec" onclick="saveToken()">Сохранить</button>
+  <button class="sec" onclick="refreshAll()">Обновить</button>
+  <span class="badge" id="status">—</span>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Коллекции</h2>
+    <ul class="list" id="collections"></ul>
+    <div class="muted" id="collCount"></div>
+  </section>
+
+  <section>
+    <div class="tabs">
+      <button id="tabDocs" class="active" onclick="showTab('docs')">Документы</button>
+      <button id="tabFiles" onclick="showTab('files')">Файлы</button>
+      <button id="tabLogs" onclick="showTab('logs')">Логи</button>
+      <button id="tabBackup" onclick="showTab('backup')">Бэкап</button>
+    </div>
+
+    <div class="card" id="paneDocs">
+      <h2>Документы <span class="badge" id="collName"></span></h2>
+      <div class="row" style="margin-bottom:10px">
+        <input class="grow" id="search" placeholder="Поиск по коллекции…" onkeydown="if(event.key==='Enter')searchDocs()">
+        <button onclick="searchDocs()">Найти</button>
+        <button class="sec" onclick="prepareNew()">+ Новый документ</button>
+      </div>
+      <div id="docList"></div>
+
+      <div id="editorBox" style="margin-top:14px; display:none">
+        <h2 id="editorTitle">Редактирование</h2>
+        <div class="row" style="margin-bottom:8px">
+          <input class="grow" id="docKey" placeholder="ключ (key)">
+          <button onclick="saveDoc()">💾 Сохранить</button>
+          <button class="danger" onclick="deleteDoc()">🗑 Удалить</button>
+        </div>
+        <textarea id="docData" placeholder="{ }"></textarea>
+        <div class="muted" id="docMeta"></div>
+      </div>
+    </div>
+
+    <div class="card" id="paneFiles" style="display:none">
+      <h2>Файлы</h2>
+      <div class="row" style="margin-bottom:10px">
+        <input class="grow" type="file" id="fileInput">
+        <button onclick="uploadFile()">📤 Загрузить</button>
+      </div>
+      <div class="muted" id="uploadStatus"></div>
+      <div id="fileList" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card" id="paneLogs" style="display:none">
+      <h2>Логи</h2>
+      <div class="row" style="margin-bottom:8px"><button class="sec" onclick="loadLogs()">Обновить</button></div>
+      <pre id="logsBox"></pre>
+    </div>
+
+    <div class="card" id="paneBackup" style="display:none">
+      <h2>Версии / Бэкап</h2>
+      <div class="row"><button onclick="doBackup()">🗂 Сделать снимок</button></div>
+      <pre id="backupBox" style="margin-top:10px"></pre>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let token = localStorage.getItem('tbdb_token') || '';
+let currentCollection = '';
+let currentKey = '';
+let currentTgLink = '';
+
+$('token').value = token;
+
+function toast(msg, err) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = 'toast' + (err ? ' err' : '');
+  t.style.display = 'block';
+  clearTimeout(t._t);
+  t._t = setTimeout(() => (t.style.display = 'none'), 4000);
+}
+
+function saveToken() {
+  token = $('token').value.trim();
+  localStorage.setItem('tbdb_token', token);
+  toast('Токен сохранён');
+  refreshAll();
+}
+
+function hdr() {
+  return token ? { Authorization: 'Bearer ' + token } : {};
+}
+
+async function api(path, opts) {
+  opts = opts || {};
+  opts.headers = Object.assign({}, hdr(), opts.headers || {});
+  const res = await fetch(path, opts);
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.includes('json')) return res;
+  return res.json();
+}
+
+async function refreshAll() {
+  try {
+    const h = await api('/health');
+    $('status').textContent = h.ok ? 'online' : 'offline';
+    const cols = await api('/api/collections');
+    if (!cols.ok) throw new Error(cols.error || 'auth');
+    renderCollections(cols.collections || []);
+    if (currentCollection) loadDocs();
+  } catch (e) {
+    $('status').textContent = 'ошибка';
+    toast('Ошибка: ' + e.message, true);
+  }
+}
+
+function renderCollections(list) {
+  const ul = $('collections');
+  ul.innerHTML = '';
+  $('collCount').textContent = 'всего: ' + list.length;
+  list.forEach((c) => {
+    const li = document.createElement('li');
+    li.textContent = c;
+    li.className = c === currentCollection ? 'active' : '';
+    li.onclick = () => { currentCollection = c; renderCollections(list); $('collName').textContent = c; loadDocs(); };
+    ul.appendChild(li);
+  });
+}
+
+async function loadDocs(q) {
+  if (!currentCollection) return;
+  $('collName').textContent = currentCollection;
+  const url = '/api/find?collection=' + encodeURIComponent(currentCollection) + (q ? '&q=' + encodeURIComponent(q) : '');
+  const res = await api(url);
+  if (!res.ok) return toast(res.error || 'ошибка', true);
+  const box = $('docList');
+  box.innerHTML = '';
+  if (!res.count) { box.innerHTML = '<div class="muted">Нет документов</div>'; return; }
+  res.docs.forEach((d) => {
+    const div = document.createElement('div');
+    div.className = 'doc-item';
+    const left = document.createElement('div');
+    left.innerHTML = '<div class="k">' + esc(d.key) + '</div><div class="m">msg #' + d.mid + (d.tgLink ? ' · <a href="' + d.tgLink + '" target="_blank">Telegram</a>' : '') + '</div>';
+    const btn = document.createElement('button');
+    btn.className = 'sec';
+    btn.textContent = 'Открыть';
+    btn.onclick = () => openDoc(d.key);
+    div.appendChild(left);
+    div.appendChild(btn);
+    box.appendChild(div);
+  });
+}
+
+async function openDoc(key) {
+  const res = await api('/api/get?collection=' + encodeURIComponent(currentCollection) + '&key=' + encodeURIComponent(key));
+  if (!res.ok) return toast(res.error || 'not found', true);
+  currentKey = key;
+  currentTgLink = res.doc.tgLink || '';
+  $('editorBox').style.display = 'block';
+  $('editorTitle').textContent = currentCollection + ' / ' + key;
+  $('docKey').value = key;
+  $('docData').value = JSON.stringify(res.doc.data, null, 2);
+  $('docMeta').innerHTML = 'msg #' + res.doc.mid + (currentTgLink ? ' · <a href="' + currentTgLink + '" target="_blank">открыть в Telegram</a>' : '');
+}
+
+function prepareNew() {
+  currentKey = '';
+  $('editorBox').style.display = 'block';
+  $('editorTitle').textContent = 'Новый документ в «' + currentCollection + '»';
+  $('docKey').value = '';
+  $('docData').value = '{\n  \n}';
+  $('docMeta').textContent = '';
+}
+
+async function saveDoc() {
+  if (!currentCollection) return toast('Выберите коллекцию', true);
+  const key = $('docKey').value.trim();
+  let data;
+  try { data = JSON.parse($('docData').value || 'null'); } catch (e) { return toast('Некорректный JSON: ' + e.message, true); }
+  let res;
+  if (key) {
+    res = await api('/api/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ collection: currentCollection, key, patch: data }) });
+  }
+  if (!res || !res.ok) {
+    res = await api('/api/insert', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ collection: currentCollection, key: key || undefined, data }) });
+  }
+  if (!res.ok) return toast(res.error || 'ошибка', true);
+  toast('Сохранено');
+  loadDocs();
+}
+
+async function deleteDoc() {
+  const key = $('docKey').value.trim();
+  if (!key) return toast('Нет ключа', true);
+  if (!confirm('Удалить ' + currentCollection + '/' + key + ' ?')) return;
+  const res = await api('/api/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ collection: currentCollection, key }) });
+  if (!res.ok) return toast(res.error || 'ошибка', true);
+  $('editorBox').style.display = 'none';
+  toast('Удалено');
+  loadDocs();
+}
+
+function searchDocs() { loadDocs($('search').value.trim()); }
+
+async function loadFiles() {
+  const res = await api('/api/files');
+  if (!res.ok) return toast(res.error || 'ошибка', true);
+  const box = $('fileList');
+  box.innerHTML = '';
+  if (!res.count) { box.innerHTML = '<div class="muted">Файлов нет</div>'; return; }
+  res.docs.forEach((d) => {
+    const div = document.createElement('div');
+    div.className = 'doc-item';
+    div.innerHTML = '<div><div class="k">' + esc(d.data.name || d.key) + '</div><div class="m">' + (d.data.size / 1024).toFixed(1) + ' КБ · ' + d.data.at + '</div></div>' +
+      '<a href="' + d.download + (token ? '&token=' + encodeURIComponent(token) : '') + '" target="_blank">Скачать</a>';
+    box.appendChild(div);
+  });
+}
+
+async function uploadFile() {
+  const f = $('fileInput').files[0];
+  if (!f) return toast('Выберите файл', true);
+  $('uploadStatus').textContent = 'Загрузка ' + f.name + ' …';
+  const res = await api('/api/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f, headers: { 'Content-Type': f.type || 'application/octet-stream' } });
+  $('uploadStatus').textContent = '';
+  if (!res.ok) return toast(res.error || 'ошибка', true);
+  toast('Файл загружен');
+  loadFiles();
+}
+
+async function loadLogs() {
+  const res = await api('/api/logs?limit=200');
+  $('logsBox').textContent = res.ok ? res.logs.map((l) => JSON.stringify(l)).join('\n') : (res.error || 'ошибка');
+}
+
+async function doBackup() {
+  $('backupBox').textContent = '…';
+  const res = await api('/api/backup', { method: 'POST' });
+  $('backupBox').textContent = JSON.stringify(res, null, 2);
+  toast(res.ok ? 'Снимок создан' : 'Ошибка', !res.ok);
+}
+
+function showTab(name) {
+  ['Docs','Files','Logs','Backup'].forEach((t) => $('pane' + t).style.display = 'none');
+  $('pane' + (name.charAt(0).toUpperCase() + name.slice(1))).style.display = 'block';
+  ['tabDocs','tabFiles','tabLogs','tabBackup'].forEach((id) => { $(id).classList.remove('active'); });
+  $('tab' + name.charAt(0).toUpperCase() + name.slice(1)).classList.add('active');
+  if (name === 'files') loadFiles();
+  if (name === 'logs') loadLogs();
+  if (name === 'backup') $('backupBox').textContent = '';
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+refreshAll();
+</script>
+</body>
+</html>

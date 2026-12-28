@@ -3,6 +3,7 @@ const { Telegraf } = require('telegraf');
 
 const { env, isReady } = require('./core/env');
 const hooks = require('./core/hooks');
+const logger = require('./core/logger');
 const { withMiddleware, adminOnly, commandLogger } = require('./core/middleware');
 const { ChannelDatabase } = require('./db/channelDb');
 const { createApiServer } = require('./core/api');
@@ -15,7 +16,6 @@ const { setDoc, getDoc, findDoc, delDoc, errors } = require('./commands/crud');
 // error-watcher — встроенный хук (подключается как плагин)
 const errorWatcher = require('./hooks/errorWatcher');
 
-// ---- Проверка готовности ----
 if (!isReady()) {
   console.error(
     'Не хватает BOT_TOKEN или DB_CHANNEL_ID. Скопируйте .env.example в .env и заполните.'
@@ -23,52 +23,58 @@ if (!isReady()) {
   process.exit(1);
 }
 
-// --- Поддержка нескольких токенов ---
-const botTokens = env.botTokens; // массив токенов из env (может быть один элемент)
-// Создаем экземпляры ботов
-const bots = botTokens.map((token) => new Telegraf(token));
-// Выбираем основной бот для общих операций (например, долгоп polling)
-const mainBot = bots[0];
-// Если токенов нет, fallback на env.botToken (для обратной совместимости)
-const primaryToken = env.botToken || (botTokens.length ? botTokens[0] : '');
+async function main() {
+  // ---- Боты: один или несколько токенов (BOT_TOKENS через запятую) ----
+  const botTokens = env.botTokens;
+  const bots = botTokens.map((token) => new Telegraf(token));
+  const mainBot = bots[0];
+  logger.info('start', { bots: botTokens.length, dbChannel: env.dbChannel, node: process.version });
 
-// База данных общая для всех ботов; используем telegram из основного бота
-const db = new ChannelDatabase(mainBot, env.dbChannel);
+  // Общая база-канал для всех ботов
+  const db = new ChannelDatabase(mainBot, env.dbChannel);
 
-// ---- Контекст, доступный командам и плагинам ----
-const ctxObj = { bot: mainBot, db, hooks, env, registerCommand };
+  const ctxObj = {
+    bot: mainBot,
+    bots,
+    db,
+    hooks,
+    env,
+    logger,
+    registerCommand: null,
+  };
 
-// Глобальный обработчик ошибок -> хук bot:error
-mainBot.catch((err) => {
-  hooks.emit('bot:error', { error: err, where: 'telegram.update' });
-});
+  // ---- Команды ----
+  function registerCommand(name, handler, { admin = false } = {}) {
+    const mws = [commandLogger];
+    if (admin) mws.push(adminOnly);
+    for (const b of bots) {
+      b.command(name, withMiddleware(async (c) => handler(c, ctxObj), mws));
+    }
+  }
+  ctxObj.registerCommand = registerCommand;
 
-// Регистрация команд на каждом боте (кроме особых случаев)
-function registerCommand(name, handler, { admin = false } = {}) {
-  const mws = [commandLogger];
-  if (admin) mws.push(adminOnly);
-  // применяем команду ко всем ботам
-  bots.forEach((b) => {
-    b.command(name, withMiddleware(async (c) => handler(c, ctxObj), mws));
-  });
-}
+  registerCommand('start', start);
+  registerCommand('help', help);
+  registerCommand('servers', servers);
+  registerCommand('collections', collections);
+  registerCommand('set', setDoc, { admin: true });
+  registerCommand('get', getDoc);
+  registerCommand('find', findDoc);
+  registerCommand('del', delDoc, { admin: true });
+  registerCommand('index', showIndex);
+  registerCommand('reindex', reindex, { admin: true });
+  registerCommand('errors', errors);
 
-// ---- Регистрация команд ----
-registerCommand('start', start);
-registerCommand('help', help);
-registerCommand('servers', servers);
-registerCommand('collections', collections);
-registerCommand('set', setDoc, { admin: true });
-registerCommand('get', getDoc);
-registerCommand('find', findDoc);
-registerCommand('del', delDoc, { admin: true });
-registerCommand('index', showIndex);
-registerCommand('reindex', reindex, { admin: true });
-registerCommand('errors', errors);
+  // лог всех команд с полными данными
+  hooks.on('bot:command', (e) => logger.info('command', e));
 
-// Меню команд в Telegram (применяем к основному боту)
-mainBot.telegram.setMyCommands(
-  [
+  // ---- Ошибки ----
+  for (const b of bots) {
+    b.catch((err) => hooks.emit('bot:error', { error: err, where: 'telegram.update' }));
+  }
+
+  // ---- Меню команд (для каждого бота) ----
+  const menu = [
     { command: 'start', description: 'Зарегистрировать этот сервер в БД' },
     { command: 'servers', description: 'Список серверов' },
     { command: 'set', description: 'Записать документ' },
@@ -78,85 +84,81 @@ mainBot.telegram.setMyCommands(
     { command: 'del', description: 'Удалить документ' },
     { command: 'collections', description: 'Список коллекций' },
     { command: 'errors', description: 'Последние ошибки программ' },
+    { command: 'backup', description: 'Снимок версии в топик Versions' },
     { command: 'help', description: 'Справка' },
-  ]
-).catch(() => {});
+  ];
+  for (const b of bots) b.telegram.setMyCommands(menu).catch(() => {});
 
-// ---- Хуки / плагины ----
-errorWatcher.setup(ctxObj);
-loadPlugins(ctxObj); // подгружает всё из plugins/
+  // ---- Инициализация БД, хуки, плагины ----
+  await db.init();
+  errorWatcher.setup(ctxObj);
+  loadPlugins(ctxObj); // plugins/*.js (в т.ч. versions-backup)
 
-// Прочие встроенные подписки
-hooks.on('server:created', ({ server }) =>
-  console.log(`[hook] создан сервер: ${server.name} (${server.serverId})`)
-);
-hooks.on('db:write', ({ collection, docId }) =>
-  console.log(`[hook] запись: ${collection}/${docId}`)
-);
-
-// ---- HTTP API для других программ + опциональный webhook ----
-let webhookHandler = null; // заполняется в webhook-режиме
-const apiServer = createApiServer({
-  db,
-  token: env.apiToken || '',
-  intercept: (req, res) => {
-    if (!webhookHandler) return false;
-    if (req.method !== 'POST' || (req.url || '').split('?')[0] !== env.webhookPath)
-      return false;
-    webhookHandler(req, res);
-    return true;
-  },
-});
-
-if (!process.env.API_TOKEN && env.apiToken) {
-  console.warn(
-    '[api] API_TOKEN не задан в .env через API_TOKEN env var — HTTP API открыт без авторизации!'
-  );
-}
-
-// Округло-раундRobin индекс дляdispatch обновлений
-let updateIndex = 0;
-
-function dispatchUpdate(update) {
-  // Выбираем бота по раунду
-  const bot = bots[updateIndex % bots.length];
-  updateIndex++;
-  // Telegraf handleUpdate method
-  bot.handleUpdate(update).catch((err) => {
-    hooks.emit('bot:error', { error: err, where: 'dispatch' });
+  // ---- HTTP API + веб-панель ----
+  let webhookHandler = null;
+  const apiServer = createApiServer({
+    db,
+    token: env.apiToken,
+    backup: ctxObj.backup || null,
+    intercept: (req, res) => {
+      if (!webhookHandler) return false;
+      if (req.method !== 'POST' || (req.url || '').split('?')[0] !== env.webhookPath) return false;
+      webhookHandler(req, res);
+      return true;
+    },
   });
+
+  await new Promise((resolve, reject) => {
+    apiServer.once('error', reject);
+    apiServer.listen(env.port, '0.0.0.0', resolve);
+  });
+  logger.info('http', {
+    api: `http://localhost:${env.port}/api`,
+    ui: `http://localhost:${env.port}/ui`,
+    auth: env.apiToken ? 'bearer' : 'OPEN (задайте API_TOKEN!)',
+  });
+
+  // ---- Запуск Telegram ----
+  if (env.webhookDomain) {
+    const secret = process.env.WEBHOOK_SECRET || require('crypto').randomBytes(16).toString('hex');
+    webhookHandler = await mainBot.createWebhook({
+      domain: env.webhookDomain,
+      path: env.webhookPath,
+      secret_token: secret,
+    });
+    logger.info('webhook', { path: env.webhookPath, domain: env.webhookDomain });
+  } else {
+    for (const b of bots) {
+      await b.telegram.deleteWebhook({ drop_pending_updates: false }).catch(() => {});
+      b.launch({ dropPendingUpdates: true }).catch((e) => {
+        logger.error('polling.stopped', { message: e.message });
+        process.exit(1);
+      });
+    }
+    logger.info('polling', { bots: bots.length });
+  }
+
+  logger.info('ready', { plugins: PLUGIN_DIR, collections: db.collections() });
+
+  // ---- Остановка ----
+  let stopping = false;
+  function shutdown(signal) {
+    if (stopping) return;
+    stopping = true;
+    logger.info('shutdown', { signal });
+    for (const b of bots) {
+      try {
+        b.stop(signal);
+      } catch (_) {}
+    }
+    apiServer.close();
+    setTimeout(() => process.exit(0), 500).unref();
+  }
+  process.once('SIGINT', () => shutdown('SIGINT'));
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
 }
 
-// Long polling для основного бота, но также обрабатываем обновления от других ботов
-// Если задано несколько токенов, запускаем polling у каждого бота, но используем общую базу.
-// Для простоты запускаем polling только у первого бота, остальные ожидают dispatch вручную.
-// В реальности можно запустить bot.launch для каждого.
-
-// Запуск long polling для основного бота
-await mainBot.telegram.deleteWebhook({ drop_pending_updates: false }).catch(() => {});
-mainBot.launch({ dropPendingUpdates: true }).catch((e) => {
-  console.error('Fatal: polling остановлен:', e.message);
+main().catch((e) => {
+  console.error('Fatal:', e);
   process.exit(1);
 });
-
-// Для остальных ботов просто регистрируем обработчик обновлений (если нужно)
-// Можно раскомментировать при необходимости:
-// bots.slice(1).forEach((b) => {
-//   b.on('update', (update) => dispatchUpdate(update));
-// });
-
-// Сообщение о запуске
-console.log(`Боты запущены: ${botTokens.length} токен(ов). БД-канал: ${env.dbChannel}. Плагины: ${PLUGIN_DIR}`);
-
-// Graceful shutdown
-function shutdown(signal) {
-  try {
-    mainBot.stop(signal);
-  } catch (_) {
-    /* бот мог ещё не запуститься */
-  }
-  apiServer.close();
-  // О optionally остановить других ботов
-}
-process.once('SIGINT', () => shutdown('SIGINT'));
-process.once('SIGTERM', () => shutdown('SIGTERM'));

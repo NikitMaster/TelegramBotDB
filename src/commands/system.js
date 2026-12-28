@@ -18,9 +18,13 @@ async function help(ctx) {
       '/reindex all | /reindex <коллекция> [--scan] — пересоздать карточки #idx',
       '/collections — список коллекций (топиков)',
       '/errors — последние ошибки, присланные другими программами',
+      '/backup — снимок версии кода в топик Versions',
+      '/versions — список сохранённых версий',
       '',
       'HTTP API для других программ:',
-      'POST /api/error | POST /api/insert | GET /api/find?collection=&q=',
+      'POST /api/error | POST /api/insert | POST /api/update | POST /api/upload',
+      'GET /api/find?collection=&q= | GET /api/get?collection=&key=',
+      'Веб-панель: http://localhost:<WEBHOOK_PORT>/ui',
     ].join('\n')
   );
 }
